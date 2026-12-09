@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>YouTube Downloader</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --card: #181b22;
+    --accent: #ff0033;
+    --text: #e8eaed;
+    --muted: #9aa0a6;
+    --border: #2a2f3a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+  }
+  .card {
+    width: 100%;
+    max-width: 560px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 28px;
+    box-shadow: 0 12px 40px rgba(0,0,0,.4);
+  }
+  h1 {
+    margin: 0 0 4px;
+    font-size: 22px;
+  }
+  .sub {
+    color: var(--muted);
+    font-size: 13px;
+    margin-bottom: 20px;
+  }
+  label { display: block; font-size: 13px; margin: 12px 0 6px; color: var(--muted); }
+  input, select {
+    width: 100%;
+    padding: 11px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: #0e1116;
+    color: var(--text);
+    font-size: 14px;
+    outline: none;
+  }
+  input:focus, select:focus { border-color: var(--accent); }
+  button {
+    margin-top: 18px;
+    width: 100%;
+    padding: 13px;
+    border: none;
+    border-radius: 10px;
+    background: var(--accent);
+    color: white;
+    font-weight: 600;
+    font-size: 15px;
+    cursor: pointer;
+    transition: opacity .2s;
+  }
+  button:hover { opacity: .9; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .status {
+    margin-top: 16px;
+    font-size: 13px;
+    color: var(--muted);
+    min-height: 20px;
+    word-break: break-word;
+  }
+  .status.error { color: #ff6b6b; }
+  .status.done { color: #4ade80; }
+  a.download-link {
+    display: inline-block;
+    margin-top: 10px;
+    color: var(--accent);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .row { display: flex; gap: 10px; }
+  .row > * { flex: 1; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>🎬 YouTube Downloader</h1>
+    <div class="sub">Paste a link, choose a format, download.</div>
+
+    <label for="apiKey">API Key</label>
+    <input id="apiKey" type="password" placeholder="your secret key" />
+
+    <label for="url">YouTube URL</label>
+    <input id="url" type="url" placeholder="https://www.youtube.com/watch?v=..." />
+
+    <div class="row">
+      <div>
+        <label for="format">Format</label>
+        <select id="format">
+          <option value="mp4">MP4 (video)</option>
+          <option value="mp3">MP3 (audio)</option>
+        </select>
+      </div>
+    </div>
+
+    <button id="go">Download</button>
+
+    <div id="status" class="status"></div>
+  </div>
+
+<script>
+const API_BASE = "http://localhost:5000"; // change if hosted elsewhere
+
+const $ = (id) => document.getElementById(id);
+const goBtn = $("go");
+const statusEl = $("status");
+
+function setStatus(msg, cls = "") {
+  statusEl.textContent = msg;
+  statusEl.className = "status " + cls;
+}
+
+async function apiFetch(path, opts = {}) {
+  const key = $("apiKey").value.trim();
+  if (!key) throw new Error("Please enter your API key");
+
+  const res = await fetch(API_BASE + path, {
+    ...opts,
+    headers: {
+      "Content-Type": "application/json",
+      "X-API-Key": key,
+      ...(opts.headers || {}),
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+async function pollStatus(jobId) {
+  for (;;) {
+    const s = await apiFetch(`/api/status/${jobId}`);
+    if (s.status === "done") {
+      setStatus("✅ Ready! Downloading...", "done");
+      const key = $("apiKey").value.trim();
+      // Trigger browser download with api key in query string
+      window.location.href = `${API_BASE}/api/file/${jobId}?api_key=${encodeURIComponent(key)}`;
+      return;
+    }
+    if (s.status === "error") {
+      throw new Error(s.error || "Download failed");
+    }
+    setStatus(`⏳ ${s.status}...`);
+    await new Promise(r => setTimeout(r, 1500));
+  }
+}
+
+goBtn.addEventListener("click", async () => {
+  const url = $("url").value.trim();
+  const format = $("format").value;
+
+  if (!url) return setStatus("Please enter a URL", "error");
+
+  goBtn.disabled = true;
+  setStatus("Starting...");
+
+  try {
+    const { job_id } = await apiFetch("/api/download", {
+      method: "POST",
+      body: JSON.stringify({ url, format }),
+    });
+    await pollStatus(job_id);
+  } catch (err) {
+    setStatus("❌ " + err.message, "error");
+  } finally {
+    goBtn.disabled = false;
+  }
+});
+</script>
+</body>
+  </html>
