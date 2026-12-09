@@ -1,0 +1,79 @@
+name: Build & Deploy YouTube Downloader
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+env:
+  PYTHON_VERSION: "3.11"
+
+jobs:
+  # ---------- 1. Lint & smoke-test ----------
+  test:
+    name: Lint & Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install system deps (ffmpeg)
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Install Python deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install ruff
+
+      - name: Lint
+        run: ruff check server.py
+
+      - name: Import smoke test
+        env:
+          API_KEY: test-key
+        run: |
+          python -c "import server; print('server.py imports OK')"
+
+      - name: Start server & hit health endpoint
+        env:
+          API_KEY: test-key
+        run: |
+          python server.py &
+          sleep 3
+          curl -fsS -H "X-API-Key: test-key" \
+            "http://localhost:5000/api/info?url=https://www.youtube.com/watch?v=dQw4w9WgXcQ" \
+            -o /dev/null -w "%{http_code}\n"
+
+  # ---------- 2. Deploy to VPS over SSH ----------
+  deploy:
+    name: Deploy to Server
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: ${{ secrets.SSH_PORT || 22 }}
+          script: |
+            set -e
+            cd ~/youtube-downloader
+            git fetch --all
+            git reset --hard origin/main
+            source venv/bin/activate
+            pip install -r requirements.txt
+            sudo systemctl restart youtube-downloader
+            sudo systemctl status youtube-downloader --no-pager
